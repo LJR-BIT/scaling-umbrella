@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>智能消防插座监控</title>
+    <script src="https://cdn.jsdelivr.net/npm/mqtt@5.3.0/dist/mqtt.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js"></script>
+    <style>
+        /* 简单写个适配手机的样式 */
+        body { font-family: Arial; padding: 20px; background: #f5f5f5; }
+        .card { background: white; padding: 15px; margin: 10px 0; border-radius: 8px; }
+        button { background: #ff4444; color: white; border: none; padding: 10px 20px; border-radius: 4px; cursor: pointer; }
+        .alert { background: #fff3cd; color: #856404; padding: 10px; border-radius: 4px; display: none; }
+    </style>
+</head>
+<body>
+    <h1>智能消防插座监控面板</h1>
+    <div class="alert" id="alertBox">⚠️ 检测到异常！请立即处理！</div>
+
+    <div class="card">
+        <h3>插座状态</h3>
+        <p>当前状态：<span id="plugStatus">连接中...</span></p >
+        <p>当前功率：<span id="power">--</span> W</p >
+        <p>温度：<span id="temp">--</span> ℃</p >
+        <p>烟雾值：<span id="smoke">--</span></p >
+        <button onclick="sendOffCmd()">一键断电</button>
+    </div>
+
+    <div class="card">
+        <h3>功率曲线</h3>
+        <canvas id="powerChart"></canvas>
+    </div>
+
+    <script>
+        // 1. 连接MQTT服务器（用浏览器支持的WSS端口）
+        const client = mqtt.connect('wss://broker.emqx.io:8084/mqtt');
+        const deviceId = 'plug1'; // 和第一组硬件里的ID保持一致！
+        const topics = {
+            data: `device/${deviceId}/data`,
+            alarm: `device/${deviceId}/alarm`,
+            cmd: `cmd/${deviceId}/set`
+        };
+
+        // 2. 初始化功率曲线
+        const ctx = document.getElementById('powerChart').getContext('2d');
+        const powerChart = new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: [],
+                datasets: [{ label: '功率(W)', data: [], borderColor: '#2196F3', tension: 0.3 }]
+            },
+            options: { responsive: true }
+        });
+
+        // 3. 连接成功后订阅主题
+        client.on('connect', () => {
+            console.log('已连接到服务器');
+            client.subscribe(topics.data);
+            client.subscribe(topics.alarm);
+        });
+
+        // 4. 接收硬件发来的数据，更新网页显示
+        client.on('message', (topic, message) => {
+            const msg = JSON.parse(message.toString());
+            if (topic === topics.data) {
+                // 更新状态、功率、传感器数据
+                document.getElementById('plugStatus').textContent = msg.status === 'on' ? '通电中' : '已断电';
+                document.getElementById('power').textContent = msg.power;
+                document.getElementById('temp').textContent = msg.temp;
+                document.getElementById('smoke').textContent = msg.smoke;
+
+                // 更新功率曲线
+                const time = new Date().toLocaleTimeString();
+                powerChart.data.labels.push(time);
+                powerChart.data.datasets[0].data.push(msg.power);
+                if (powerChart.data.labels.length > 20) {
+                    powerChart.data.labels.shift();
+                    powerChart.data.datasets[0].data.shift();
+                }
+                powerChart.update();
+            }
+            if (topic === topics.alarm) {
+                // 收到报警消息，弹出提示
+                document.getElementById('alertBox').style.display = 'block';
+                setTimeout(() => { document.getElementById('alertBox').style.display = 'none'; }, 5000);
+            }
+        });
+
+        // 5. 给硬件发断电指令（一键断电按钮）
+        function sendOffCmd() {
+            client.publish(topics.cmd, JSON.stringify({ cmd: 'OFF' }));
+            alert('已发送断电指令');
+        }
+    </script>
+</body>
+</html>
